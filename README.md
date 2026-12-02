@@ -1,7 +1,7 @@
 # バッテリー劣化レコーダー
 
 - **Android 版** (Shizuku) … このページ / `app/`
-- **Windows 版** (PowerShell) … [`windows/`](windows/README.md)
+- **Windows 版** (exe / PowerShell) … [`windows/`](windows/README.md)
 
 ---
 
