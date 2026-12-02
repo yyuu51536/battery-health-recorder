@@ -35,8 +35,7 @@ namespace BatteryHealthRecorder
             }
 
             Csv.Append(Program.CsvPath, records);
-            Log.Write("記録: " + string.Join(" | ", records.Select(r =>
-                $"{r["BatteryId"]} 健全性={r["HealthPercent"]}% FCC={r["FullChargeCapacity_mWh"]} 設計={r["DesignCapacity_mWh"]} サイクル={r["CycleCount"]}")));
+            LogRecords(records);
 
             if (!ConsoleHost.Available) return;
             history.AddRange(records);
@@ -124,10 +123,12 @@ namespace BatteryHealthRecorder
         private static string InstalledExePath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BatteryHealthRecorder", "BatteryHealthRecorder.exe");
 
-        public static void Install()
+        /// <summary>exe を決まった場所にコピーしてタスクを登録する。ログオン時トリガーも登録できたら true。</summary>
+        public static bool DoInstall(string at, out string target, out string warning)
         {
             string current = Process.GetCurrentProcess().MainModule.FileName;
-            string target = InstalledExePath;
+            target = InstalledExePath;
+            warning = null;
 
             // exe を移動・削除しても自動記録が続くよう、決まった場所にコピーしてから登録する
             if (!string.Equals(Path.GetFullPath(current), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
@@ -139,28 +140,35 @@ namespace BatteryHealthRecorder
                 }
                 catch (Exception ex)
                 {
-                    Ui.Line("exe のコピーに失敗したため、現在の場所で登録します: " + ex.Message, ConsoleColor.Yellow);
+                    warning = "exe のコピーに失敗したため、現在の場所で登録しました: " + ex.Message;
                     target = current;
                 }
             }
 
             string args = "record --quiet --skip-if-recorded-today --data-dir \"" + O.DataDir.TrimEnd('\\') + "\"";
-            bool withLogon = Scheduler.Register(target, args, O.At);
-            Ui.Line(withLogon
-                ? $"自動記録を登録しました: 毎日 {O.At} とログオン時 (1 日 1 回まで)"
-                : $"自動記録を登録しました: 毎日 {O.At} (PC が起動していなかった場合は次回起動時に実行)", ConsoleColor.Green);
+            bool withLogon = Scheduler.Register(target, args, at);
+            Log.Write($"自動記録を登録: 毎日 {at}" + (withLogon ? " + ログオン時" : "") + " / " + target);
+            return withLogon;
+        }
+
+        public static string InstallMessage(bool withLogon, string at) => withLogon
+            ? $"自動記録を登録しました: 毎日 {at} とログオン時 (1 日 1 回まで)"
+            : $"自動記録を登録しました: 毎日 {at} (PC が起動していなかった場合は次回起動時に実行)";
+
+        public static void Install()
+        {
+            bool withLogon = DoInstall(O.At, out string target, out string warning);
+            if (warning != null) Ui.Line(warning, ConsoleColor.Yellow);
+            Ui.Line(InstallMessage(withLogon, O.At), ConsoleColor.Green);
             Ui.Line("タスク名: " + Scheduler.TaskName, ConsoleColor.DarkGray);
             Ui.Line("実行ファイル: " + target, ConsoleColor.DarkGray);
             Ui.Line("データ: " + Program.CsvPath, ConsoleColor.DarkGray);
         }
 
-        public static void Uninstall()
+        /// <summary>タスクを削除する。登録されていなければ false。</summary>
+        public static bool DoUninstall()
         {
-            if (!Scheduler.Exists())
-            {
-                Ui.Line("自動記録は登録されていません。", ConsoleColor.Yellow);
-                return;
-            }
+            if (!Scheduler.Exists()) return false;
             Scheduler.Delete();
             string current = Process.GetCurrentProcess().MainModule.FileName;
             if (File.Exists(InstalledExePath) &&
@@ -168,7 +176,16 @@ namespace BatteryHealthRecorder
             {
                 try { File.Delete(InstalledExePath); } catch { }
             }
-            Ui.Line("自動記録を解除しました (記録済みデータは残っています)。", ConsoleColor.Green);
+            Log.Write("自動記録を解除");
+            return true;
+        }
+
+        public static void Uninstall()
+        {
+            if (DoUninstall())
+                Ui.Line("自動記録を解除しました (記録済みデータは残っています)。", ConsoleColor.Green);
+            else
+                Ui.Line("自動記録は登録されていません。", ConsoleColor.Yellow);
         }
 
         // ---- open / help / menu --------------------------------------------
@@ -186,7 +203,8 @@ namespace BatteryHealthRecorder
             Ui.Line("使い方: BatteryHealthRecorder.exe [コマンド] [オプション]");
             Ui.Line();
             Ui.Line("コマンド:");
-            Ui.Line("  (なし)      メニューを表示");
+            Ui.Line("  (なし)      ウィンドウを表示 (GUI)");
+            Ui.Line("  menu        コンソールのメニューを表示");
             Ui.Line("  record      バッテリー情報を取得して記録");
             Ui.Line("  show        履歴と劣化ペースを表示");
             Ui.Line("  report      グラフ付き HTML レポートを作成して開く");
@@ -251,6 +269,10 @@ namespace BatteryHealthRecorder
         }
 
         // ---- 共通 -----------------------------------------------------------
+
+        public static void LogRecords(IEnumerable<Dictionary<string, string>> records) =>
+            Log.Write("記録: " + string.Join(" | ", records.Select(r =>
+                $"{r["BatteryId"]} 健全性={r["HealthPercent"]}% FCC={r["FullChargeCapacity_mWh"]} 設計={r["DesignCapacity_mWh"]} サイクル={r["CycleCount"]}")));
 
         private static string Or(string v, string def) => string.IsNullOrEmpty(v) ? def : v;
 

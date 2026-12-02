@@ -8,7 +8,7 @@ namespace BatteryHealthRecorder
 {
     internal sealed class Options
     {
-        public string Command = "menu";
+        public string Command = "gui";
         public string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BatteryHealthRecorder");
         public bool SkipIfRecordedToday;
         public bool Quiet;
@@ -16,7 +16,7 @@ namespace BatteryHealthRecorder
         public int Last = 20;
         public string At = "12:00";
 
-        public static readonly string[] Commands = { "menu", "record", "show", "report", "install", "uninstall", "open", "help" };
+        public static readonly string[] Commands = { "gui", "menu", "record", "show", "report", "install", "uninstall", "open", "help" };
 
         // "-Quiet" / "--quiet" / "-skip-if-recorded-today" などどの書き方でも受け付ける
         public static Options Parse(string[] args)
@@ -82,6 +82,12 @@ namespace BatteryHealthRecorder
                 Commands.Help();
                 ConsoleHost.PauseIfOwnWindow();
                 return 2;
+            }
+
+            if (Opt.Command == "gui")
+            {
+                Gui.MainForm.Run();
+                return 0;
             }
 
             ConsoleHost.Setup(Opt.Quiet, Opt.Command == "menu");

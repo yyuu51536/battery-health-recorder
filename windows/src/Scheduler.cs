@@ -15,6 +15,14 @@ namespace BatteryHealthRecorder
 
         public static bool Exists() => Run("/Query /TN \"" + TaskName + "\"", out _) == 0;
 
+        /// <summary>登録済みタスクの毎日の実行時刻 (HH:mm)。未登録なら null。</summary>
+        public static string GetTime()
+        {
+            if (Run("/Query /TN \"" + TaskName + "\" /XML", out string xml) != 0) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(xml, @"<StartBoundary>[^<T]*T(\d{2}:\d{2})");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
         /// <returns>ログオン時のトリガーも登録できたら true</returns>
         public static bool Register(string exePath, string arguments, string at)
         {
