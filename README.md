@@ -1,4 +1,11 @@
-# バッテリー劣化レコーダー (Shizuku)
+# バッテリー劣化レコーダー
+
+- **Android 版** (Shizuku) … このページ / `app/`
+- **Windows 版** (exe / PowerShell) … [`windows/`](windows/README.md)
+
+---
+
+## Android 版 (Shizuku)
 
 Shizuku 経由で shell 権限のコマンドを実行し、端末のバッテリー劣化度（健全性 %）を取得して
 端末内データベース (Room) に記録する Android アプリです。
