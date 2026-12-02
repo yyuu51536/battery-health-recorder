@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>バッテリー劣化レポート</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --border: #e5e5e5;
+    --text: #191919; --text2: #666666;
+    --grid: #ececec; --axis: #c4c4c4; --ref: #8c8c8c;
+    --series: #257de0;
+    --good: #0aac23; --warn: #d28e05; --crit: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0b0b0b; --surface: #191919; --border: #2e2e2e;
+      --text: #efefef; --text2: #9c9c9c;
+      --grid: #2a2a2a; --axis: #4d4d4d; --ref: #8c8c8c;
+      --series: #338ced;
+      --good: #0aac23; --warn: #fbb315; --crit: #eb6263;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text);
+         font: 14px/1.6 "Segoe UI", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0; }
+  .meta { color: var(--text2); font-size: 12.5px; }
+  section.battery { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+                    padding: 20px; margin-top: 20px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0 8px; }
+  .tile { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .tile .label { color: var(--text2); font-size: 12px; }
+  .tile .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .value.hero { font-size: 30px; }
+  .tile .sub { color: var(--text2); font-size: 12px; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+  .status svg { width: 14px; height: 14px; flex: none; }
+  .chart-title { margin: 18px 0 4px; font-size: 13px; color: var(--text2); }
+  .chart { position: relative; width: 100%; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart text { fill: var(--text2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tooltip { position: absolute; pointer-events: none; background: var(--surface); color: var(--text);
+             border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+             box-shadow: 0 4px 14px rgba(0,0,0,.15); white-space: nowrap; display: none; z-index: 2; }
+  .tooltip b { font-variant-numeric: tabular-nums; }
+  .tooltip .t { color: var(--text2); margin-bottom: 2px; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--text2); font-size: 13px; }
+  .table-wrap { overflow-x: auto; max-height: 420px; overflow-y: auto; margin-top: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--surface); color: var(--text2); font-weight: 600; }
+  th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+  .note { color: var(--text2); font-size: 12px; margin-top: 24px; }
+  .empty { color: var(--text2); padding: 24px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>バッテリー劣化レポート</h1>
+  <div class="meta" id="meta"></div>
+  <div id="root"></div>
+  <p class="note">
+    健全性 = 満充電容量 ÷ 設計容量 × 100。満充電容量は充放電の状況やキャリブレーションで日々ぶれるため、
+    1 回の値より長期の傾向を見てください。劣化ペースと 80% 到達の目安は、14 日以上・3 件以上の記録から
+    最小二乗法の近似直線で算出した参考値です。
+  </p>
+</main>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const DATA = /*__BATTERY_DATA__*/null;
+
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, text) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+};
+const sv = (tag, attrs = {}, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+};
+const num = (n, d = 1) => (n == null || isNaN(n)) ? '—'
+  : Number(n).toLocaleString('ja-JP', { minimumFractionDigits: d, maximumFractionDigits: d });
+const parseT = s => new Date(String(s).replace(' ', 'T'));
+const pad = n => String(n).padStart(2, '0');
+const fmtDate = d => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+const fmtDateTime = d => `${fmtDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+function statusOf(h) {
+  if (h == null) return { label: '不明', color: 'var(--text2)', icon: 'q' };
+  if (h >= 80) return { label: '良好', color: 'var(--good)', icon: 'ok' };
+  if (h >= 60) return { label: '劣化が進行', color: 'var(--warn)', icon: 'warn' };
+  return { label: '交換推奨', color: 'var(--crit)', icon: 'crit' };
+}
+
+function statusBadge(h) {
+  const s = statusOf(h);
+  const wrap = el('span', { class: 'status' });
+  const svg = sv('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+  if (s.icon === 'ok') {
+    svg.append(sv('circle', { cx: 8, cy: 8, r: 8, fill: s.color }),
+               sv('path', { d: 'M4.5 8.2l2.3 2.3 4.7-4.9', stroke: '#fff', 'stroke-width': 2, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  } else if (s.icon === 'warn') {
+    svg.append(sv('path', { d: 'M8 1l7.5 13.5h-15z', fill: s.color }),
+               sv('path', { d: 'M8 6v4M8 12.2v.1', stroke: '#191919', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+  } else if (s.icon === 'crit') {
+    svg.append(sv('circle', { cx: 8, cy: 8, r: 8, fill: s.color }),
+               sv('path', { d: 'M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6', stroke: '#fff', 'stroke-width': 2, 'stroke-linecap': 'round' }));
+  } else {
+    svg.append(sv('circle', { cx: 8, cy: 8, r: 7, fill: 'none', stroke: s.color, 'stroke-width': 1.5 }));
+  }
+  wrap.append(svg, document.createTextNode(s.label));
+  return wrap;
+}
+
+function tile(label, value, sub, opts = {}) {
+  const t = el('div', { class: 'tile' });
+  t.append(el('div', { class: 'label' }, label));
+  const v = el('div', { class: 'value' + (opts.hero ? ' hero' : '') });
+  if (value instanceof Node) v.append(value); else v.textContent = value;
+  t.append(v);
+  if (sub != null) {
+    const s = el('div', { class: 'sub' });
+    if (sub instanceof Node) s.append(sub); else s.textContent = sub;
+    t.append(s);
+  }
+  return t;
+}
+
+function niceTimeTicks(x0, x1, count) {
+  const ticks = [];
+  for (let i = 0; i < count; i++) ticks.push(x0 + (x1 - x0) * i / (count - 1));
+  return ticks;
+}
+
+function renderChart(host, pts) {
+  host.innerHTML = '';
+  const tooltip = document.getElementById('tooltip');
+  const W = Math.max(320, host.clientWidth);
+  const H = 300;
+  const m = { l: 44, r: 40, t: 14, b: 30 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+
+  let x0 = Math.min(...pts.map(p => p.time)), x1 = Math.max(...pts.map(p => p.time));
+  if (x1 - x0 < 864e5) { x0 -= 432e5; x1 += 432e5; }
+  const hs = pts.map(p => p.h);
+  const y0 = Math.floor(Math.min(75, ...hs) / 5) * 5;
+  const y1 = Math.ceil(Math.max(100, ...hs) / 5) * 5;
+  const sx = t => m.l + (t - x0) / (x1 - x0) * iw;
+  const sy = v => m.t + (y1 - v) / (y1 - y0) * ih;
+
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img',
+                          'aria-label': '健全性 (%) の推移' });
+
+  // grid + y axis labels
+  const step = (y1 - y0) > 40 ? 10 : 5;
+  for (let v = y0; v <= y1; v += step) {
+    svg.append(sv('line', { x1: m.l, x2: W - m.r, y1: sy(v), y2: sy(v), stroke: 'var(--grid)', 'stroke-width': 1 }));
+    svg.append(sv('text', { x: m.l - 8, y: sy(v) + 4, 'text-anchor': 'end' }, `${v}%`));
+  }
+  // baseline
+  svg.append(sv('line', { x1: m.l, x2: W - m.r, y1: m.t + ih, y2: m.t + ih, stroke: 'var(--axis)', 'stroke-width': 1 }));
+
+  // x labels
+  const tickCount = Math.max(2, Math.min(6, Math.floor(iw / 120)));
+  const ticks = pts.length === 1 ? [pts[0].time] : niceTimeTicks(x0, x1, tickCount);
+  ticks.forEach((t, i) => {
+    const anchor = pts.length === 1 ? 'middle' : (i === 0 ? 'start' : (i === ticks.length - 1 ? 'end' : 'middle'));
+    svg.append(sv('text', { x: sx(t), y: H - 8, 'text-anchor': anchor }, fmtDate(new Date(t))));
+  });
+
+  // 80% reference line
+  if (80 >= y0 && 80 <= y1) {
+    svg.append(sv('line', { x1: m.l, x2: W - m.r, y1: sy(80), y2: sy(80), stroke: 'var(--ref)',
+                            'stroke-width': 1, 'stroke-dasharray': '4 4' }));
+    svg.append(sv('text', { x: W - m.r + 6, y: sy(80) + 4 }, '80%'));
+  }
+
+  // line
+  if (pts.length > 1) {
+    const d = pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p.time).toFixed(1)},${sy(p.h).toFixed(1)}`).join('');
+    svg.append(sv('path', { d, fill: 'none', stroke: 'var(--series)', 'stroke-width': 2,
+                            'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  }
+  // markers (only when sparse enough to read)
+  if (pts.length <= 60) {
+    for (const p of pts) {
+      svg.append(sv('circle', { cx: sx(p.time), cy: sy(p.h), r: 4, fill: 'var(--series)',
+                                stroke: 'var(--surface)', 'stroke-width': 2 }));
+    }
+  }
+
+  // hover layer
+  const cross = sv('line', { y1: m.t, y2: m.t + ih, stroke: 'var(--axis)', 'stroke-width': 1, visibility: 'hidden' });
+  const dot = sv('circle', { r: 5, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' });
+  const hit = sv('rect', { x: m.l, y: m.t, width: iw, height: ih, fill: 'transparent' });
+  svg.append(cross, dot, hit);
+
+  const hide = () => {
+    cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden');
+    tooltip.style.display = 'none';
+  };
+  hit.addEventListener('pointermove', ev => {
+    const r = svg.getBoundingClientRect();
+    const scale = W / r.width;
+    const mx = (ev.clientX - r.left) * scale;
+    let best = 0, bestD = Infinity;
+    pts.forEach((p, i) => { const dd = Math.abs(sx(p.time) - mx); if (dd < bestD) { bestD = dd; best = i; } });
+    const p = pts[best];
+    const px = sx(p.time), py = sy(p.h);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible');
+
+    tooltip.replaceChildren();
+    tooltip.append(el('div', { class: 't' }, fmtDateTime(new Date(p.time))));
+    const line = (label, value) => {
+      const d = el('div'); d.append(document.createTextNode(label + ' '), el('b', {}, value)); return d;
+    };
+    tooltip.append(line('健全性', `${num(p.h)}%`),
+                   line('満充電容量', `${num(p.full, 0)} mWh`),
+                   line('サイクル数', p.cycle == null ? '—' : num(p.cycle, 0)));
+    tooltip.style.display = 'block';
+    const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
+    let left = r.left + px / scale + window.scrollX + 12;
+    if (left + tw > window.scrollX + document.documentElement.clientWidth - 8) left = r.left + px / scale + window.scrollX - tw - 12;
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${r.top + window.scrollY + py / scale - th / 2}px`;
+  });
+  hit.addEventListener('pointerleave', hide);
+
+  host.append(svg);
+}
+
+function renderTable(rows) {
+  const wrap = el('div', { class: 'table-wrap' });
+  const table = el('table');
+  const head = el('tr');
+  ['日時', '健全性 (%)', '満充電容量 (mWh)', '設計容量 (mWh)', 'サイクル数', '充電残量 (%)', '取得元']
+    .forEach(h => head.append(el('th', { scope: 'col' }, h)));
+  const thead = el('thead'); thead.append(head);
+  const tbody = el('tbody');
+  [...rows].reverse().forEach(p => {
+    const tr = el('tr');
+    [p.t, num(p.h), num(p.full, 0), num(p.design, 0), p.cycle == null ? '—' : num(p.cycle, 0),
+     p.charge == null ? '—' : num(p.charge, 0), p.source || '']
+      .forEach(v => tr.append(el('td', {}, v)));
+    tbody.append(tr);
+  });
+  table.append(thead, tbody);
+  wrap.append(table);
+  return wrap;
+}
+
+function render() {
+  const root = document.getElementById('root');
+  const meta = document.getElementById('meta');
+  if (!DATA || !DATA.batteries || !DATA.batteries.length) {
+    root.append(el('p', { class: 'empty' }, '記録がありません。'));
+    return;
+  }
+  meta.textContent = `PC: ${DATA.computer || '-'}　/　作成: ${DATA.generated}　/　データ: ${DATA.csv || ''}`;
+
+  const charts = [];
+  for (const b of DATA.batteries) {
+    const all = (b.points || []).map(p => ({ ...p, time: parseT(p.t).getTime() }))
+                                .sort((a, z) => a.time - z.time);
+    const pts = all.filter(p => p.h != null && !isNaN(p.time));
+    const latest = all[all.length - 1] || {};
+    const first = pts[0];
+    const lastH = pts.length ? pts[pts.length - 1] : null;
+
+    const sec = el('section', { class: 'battery' });
+    sec.append(el('h2', {}, b.id));
+    const sub = [b.manufacturer, b.chemistry, b.serial ? `S/N ${b.serial}` : ''].filter(Boolean).join(' ・ ');
+    if (sub) sec.append(el('div', { class: 'meta' }, sub));
+
+    const tiles = el('div', { class: 'tiles' });
+    const h = lastH ? lastH.h : null;
+    tiles.append(tile('健全性', h == null ? '—' : `${num(h)}%`, statusBadge(h), { hero: true }));
+    tiles.append(tile('劣化度', h == null ? '—' : `${num(100 - h)}%`, '100% − 健全性'));
+    tiles.append(tile('満充電容量', latest.full == null ? '—' : `${num(latest.full, 0)}`,
+                      latest.design == null ? 'mWh' : `mWh / 設計 ${num(latest.design, 0)} mWh`));
+    tiles.append(tile('サイクル数', latest.cycle == null ? '—' : num(latest.cycle, 0), '回'));
+    if (first && lastH && pts.length > 1) {
+      const diff = lastH.h - first.h;
+      tiles.append(tile('初回記録からの変化', `${diff >= 0 ? '+' : '−'}${num(Math.abs(diff))}`,
+                        `ポイント（${fmtDate(new Date(first.time))} 〜）`));
+    }
+    tiles.append(tile('劣化ペース', b.perYear == null ? '—' : `${b.perYear >= 0 ? '+' : '−'}${num(Math.abs(b.perYear))}`,
+                      b.perYear == null ? '14 日以上・3 件以上で算出' : 'ポイント / 年（近似直線）'));
+    tiles.append(tile('80% 到達の目安', b.estimated80 ? fmtDate(parseT(b.estimated80)).slice(0, 7) : '—',
+                      b.estimated80 ? '近似直線からの参考値' : (h != null && h < 80 ? 'すでに 80% 未満' : '算出できるデータ不足')));
+    sec.append(tiles);
+
+    if (pts.length) {
+      sec.append(el('div', { class: 'chart-title' }, '健全性 (%) の推移　— 破線は交換目安の 80%'));
+      const host = el('div', { class: 'chart' });
+      sec.append(host);
+      charts.push([host, pts]);
+    }
+
+    const det = el('details');
+    det.append(el('summary', {}, `記録の一覧（${all.length} 件）`), renderTable(all));
+    sec.append(det);
+    root.append(sec);
+  }
+  const draw = () => charts.forEach(([host, pts]) => renderChart(host, pts));
+  draw();
+  let timer;
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(draw, 120); });
+}
+
+render();
+</script>
+</body>
+</html>
